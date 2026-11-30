@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Server Status</title>
+    <link rel="stylesheet" th:href="@{/css/styles.css}">
+</head>
+<body>
+    <main class="dashboard">
+        <header class="page-header">
+            <div class="eyebrow"><span class="header-mark" aria-hidden="true"></span> INFRASTRUCTURE OVERVIEW</div>
+            <h1>Server status</h1>
+            <p class="subtitle">Monitor availability and update a server's status.</p>
+        </header>
+
+        <section class="status-card" aria-labelledby="server-list-title">
+            <div class="card-heading">
+                <div>
+                    <h2 id="server-list-title">Servers</h2>
+                    <p class="card-caption">Select a row, then choose an action below.</p>
+                </div>
+                <span class="server-count">
+                    <span th:text="${#lists.size(servers)}">0</span>
+                    <span th:text="${#lists.size(servers) == 1 ? 'SERVER' : 'SERVERS'}">SERVERS</span>
+                </span>
+            </div>
+
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th scope="col">Server no.</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Indicator</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="server : ${servers}"
+                            class="server-row"
+                            tabindex="0"
+                            th:attr="data-server-id=${server.id},aria-label=|Select ${server.name}|">
+                            <td class="server-name" th:text="${server.name}">Server 1</td>
+                            <td>
+                                <span class="status-pill"
+                                      th:classappend="${server.status == 'UP'} ? ' status-up' : (${server.status == 'DOWN'} ? ' status-down' : ' status-unknown')"
+                                      th:text="${#strings.isEmpty(server.status) ? 'UNKNOWN' : server.status}">UP</span>
+                            </td>
+                            <td>
+                                <span class="status-diamond"
+                                      th:classappend="${server.status == 'UP'} ? ' diamond-up' : (${server.status == 'DOWN'} ? ' diamond-down' : ' diamond-unknown')"
+                                      th:attr="aria-label=${server.status == 'UP' ? 'Green: server up' : (server.status == 'DOWN' ? 'Red: server down' : 'Gray: status unknown')}"
+                                      role="img"></span>
+                            </td>
+                        </tr>
+                        <tr th:if="${#lists.isEmpty(servers)}">
+                            <td colspan="3" class="empty-state">No servers are configured yet.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="action-area">
+                <div class="selection-copy" aria-live="polite">
+                    <span class="selection-label">SELECTED SERVER</span>
+                    <strong id="selected-server">Choose a server above</strong>
+                </div>
+                <form th:action="@{/update-status}" method="post" class="status-actions">
+                    <input type="hidden" name="id" id="selected-server-id">
+                    <button type="submit" name="status" value="UP" class="action-button button-up" disabled>
+                        <span class="button-dot" aria-hidden="true"></span> Set server UP
+                    </button>
+                    <button type="submit" name="status" value="DOWN" class="action-button button-down" disabled>
+                        <span class="button-dot" aria-hidden="true"></span> Set server DOWN
+                    </button>
+                </form>
+            </div>
+        </section>
+        <p class="page-footnote">
+            <span aria-hidden="true">◆</span>
+            <span id="refresh-message" aria-live="polite">Checking the database every 20 seconds.</span>
+        </p>
+    </main>
+
+    <script>
+        (() => {
+            const rows = new Map(
+                Array.from(document.querySelectorAll(".server-row"))
+                    .map((row) => [row.dataset.serverId, row])
+            );
+            const selectedId = document.getElementById("selected-server-id");
+            const selectedName = document.getElementById("selected-server");
+            const buttons = document.querySelectorAll(".status-actions button");
+            const refreshMessage = document.getElementById("refresh-message");
+
+            function selectServer(row) {
+                rows.forEach((item) => item.classList.toggle("is-selected", item === row));
+                selectedId.value = row.dataset.serverId;
+                selectedName.textContent = row.querySelector(".server-name").textContent;
+                updateSelectedAction(row);
+            }
+
+            function updateSelectedAction(row) {
+                const currentStatus = row.querySelector(".status-pill").textContent;
+                buttons.forEach((button) => {
+                    button.disabled = false;
+                    button.classList.toggle("is-current", button.value === currentStatus);
+                });
+            }
+
+            function updateServerStatus(row, status) {
+                const normalizedStatus = typeof status === "string" ? status.trim().toUpperCase() : "";
+                const isUp = normalizedStatus === "UP";
+                const isDown = normalizedStatus === "DOWN";
+                const statusPill = row.querySelector(".status-pill");
+                const diamond = row.querySelector(".status-diamond");
+
+                statusPill.textContent = isUp ? "UP" : isDown ? "DOWN" : "UNKNOWN";
+                statusPill.classList.toggle("status-up", isUp);
+                statusPill.classList.toggle("status-down", isDown);
+                statusPill.classList.toggle("status-unknown", !isUp && !isDown);
+                diamond.classList.toggle("diamond-up", isUp);
+                diamond.classList.toggle("diamond-down", isDown);
+                diamond.classList.toggle("diamond-unknown", !isUp && !isDown);
+                diamond.setAttribute("aria-label", isUp ? "Green: server up" : isDown ? "Red: server down" : "Gray: status unknown");
+
+                if (row.dataset.serverId === selectedId.value) {
+                    updateSelectedAction(row);
+                }
+            }
+
+            async function refreshStatuses() {
+                try {
+                    const response = await fetch("/api/servers", {
+                        headers: { "Accept": "application/json" },
+                        cache: "no-store"
+                    });
+                    if (!response.ok) {
+                        throw new Error(`Status request failed with HTTP ${response.status}`);
+                    }
+
+                    const servers = await response.json();
+                    servers.forEach((server) => {
+                        const row = rows.get(String(server.id));
+                        if (row) {
+                            updateServerStatus(row, server.status);
+                        }
+                    });
+                    refreshMessage.textContent = `Live from database · last checked ${new Date().toLocaleTimeString()}`;
+                } catch (error) {
+                    console.error("Could not refresh server statuses", error);
+                    refreshMessage.textContent = "Could not refresh statuses. Retrying in 20 seconds.";
+                }
+            }
+
+            rows.forEach((row) => {
+                row.addEventListener("click", () => selectServer(row));
+                row.addEventListener("keydown", (event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        selectServer(row);
+                    }
+                });
+            });
+
+            if (rows.size > 0) {
+                selectServer(rows.values().next().value);
+            }
+
+            refreshStatuses();
+            window.setInterval(refreshStatuses, 20_000);
+        })();
+    </script>
+</body>
+</html>
